@@ -7,12 +7,14 @@ export interface Thresholds {
 }
 
 export interface Settings {
+  testMode: boolean;
   thresholds: Thresholds;
   intervalMs: number;
   notif: { bad: boolean; warn: boolean; offline: boolean; calib: boolean };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  testMode: false,
   thresholds: { layak: 70, perhatian: 40 },
   intervalMs: 5000,
   notif: { bad: true, warn: true, offline: true, calib: false },
@@ -29,6 +31,7 @@ export function loadSettings(): Settings {
     return {
       ...DEFAULT_SETTINGS,
       ...p,
+      testMode: p.testMode === true,
       thresholds: { ...DEFAULT_SETTINGS.thresholds, ...p.thresholds },
       notif: { ...DEFAULT_SETTINGS.notif, ...p.notif },
     };

@@ -4,7 +4,7 @@ import type { Thresholds } from "./settings";
 const TZ = "Asia/Jakarta";
 
 export function num(v: number | null | undefined, digits = 2): string {
-  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if (v === null || v === undefined || !Number.isFinite(v)) return "–";
   return v.toLocaleString("id-ID", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 

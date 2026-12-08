@@ -9,21 +9,29 @@ import { Sparkline } from "@/components/SensorChart";
 import { useToast } from "@/components/Toast";
 import { sendCommand, useDevice, useMeasurementState, useNow, useReadings } from "@/lib/hooks";
 import { explanation, headline } from "@/lib/insight";
-import { PHASE_DURATION, SENSORS } from "@/lib/sensors";
+import { PHASE_DURATION, SENSORS, TEST_PHASE_DURATION } from "@/lib/sensors";
 import { useSettings } from "@/lib/settings";
 import { clock, mmss, num, STATUS_LABEL, statusFromScore } from "@/lib/format";
 import { DEVICE_ID, supabase } from "@/lib/supabase";
 import type { Measurement } from "@/lib/types";
+import { measurementSampleName } from "@/lib/measurement";
 
 const MILK = ["UHT", "Pasteurisasi", "Susu sapi segar"];
 const STORAGE = ["Lemari pendingin", "Suhu ruang"];
 const STAGES = [
-  { key: "purge", title: "Pembersihan", desc: "Sensor dikembalikan ke kondisi udara bersih selama 60 detik." },
+  { key: "purge", title: "Menunggu sampel", desc: "Masukkan sampel ke ruang sensor, tutup rapat, lalu tekan Sampel Siap." },
   { key: "sampling", title: "Pengambilan uap", desc: "Sensor membaca gas dari ruang uap sampel." },
   { key: "analysis", title: "Analisis", desc: "Model menentukan indeks dan status kesegaran." },
 ] as const;
+const TEST_STAGES = [
+  { key: "waiting_sample", title: "Menunggu singkat", desc: "Firmware melanjutkan sampling otomatis tanpa sampel susu." },
+  { key: "sampling", title: "Sampling sensor", desc: "Membaca sensor aktual tanpa membuat nilai sensor buatan." },
+  { key: "analysis", title: "Analisis", desc: "Skor hanya tersedia jika pembacaan sensor valid." },
+] as const;
 
 const pad = (id: number) => `#${String(id).padStart(4, "0")}`;
+const testTagged = (name: string | null | undefined) => !!name?.startsWith("[MODE TES] ");
+const NORMAL_WAIT_MAX_SEC = 900;
 
 export default function Pengukuran() {
   const settings = useSettings();
@@ -50,7 +58,7 @@ export default function Pengukuran() {
   // Isi formulir dengan data pengukuran yang sedang berjalan
   useEffect(() => {
     if (!active) return;
-    if (active.sample_name) setSample(active.sample_name);
+    if (active.sample_name) setSample(measurementSampleName(active.sample_name));
     if (active.milk_type) setMilk(active.milk_type);
     if (active.storage) setStorage(active.storage);
   }, [active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,14 +70,15 @@ export default function Pengukuran() {
     setBusy(true);
     try {
       const sb = supabase();
+      const markedSample = settings.testMode ? `[MODE TES] ${sample.trim()}` : sample.trim();
       const { data, error } = await sb
         .from("measurements")
-        .insert({ device_id: DEVICE_ID, sample_name: sample.trim(), milk_type: milk, storage, phase: "purge", phase_started_at: new Date().toISOString() })
+        .insert({ device_id: DEVICE_ID, sample_name: markedSample, milk_type: milk, storage, phase: "purge", phase_started_at: new Date().toISOString() })
         .select()
         .single();
       if (error) throw error;
       const m = data as Measurement;
-      await sendCommand("start_measurement", { measurement_id: m.id, sample_name: m.sample_name, milk_type: milk, storage });
+      await sendCommand("start_measurement", { measurement_id: m.id, sample_name: m.sample_name, milk_type: milk, storage, test_mode: settings.testMode });
       setStartedId(m.id);
       toast.show(`Pengukuran ${pad(m.id)} dimulai.`);
     } catch (e) {
@@ -94,13 +103,33 @@ export default function Pengukuran() {
     }
   }
 
+  async function sampleReady() {
+    if (!active) return;
+    setBusy(true);
+    try {
+      await sendCommand("sample_ready", { measurement_id: active.id });
+      toast.show("Sampel siap dikirim ke perangkat.");
+    } catch (e) {
+      toast.show(`Gagal mengirim: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // Perhitungan tahap & sisa waktu
-  const stageIdx = active ? STAGES.findIndex((s) => s.key === active.phase) : -1;
-  const phaseDur = active && stageIdx >= 0 ? PHASE_DURATION[STAGES[stageIdx].key] : 0;
+  const activeIsTest = active ? testTagged(active.sample_name) : settings.testMode;
+  const stages = activeIsTest ? TEST_STAGES : STAGES;
+  const currentPhase = active && ["purge", "recovery", "waiting_sample"].includes(active.phase)
+    ? activeIsTest ? "waiting_sample" : "purge"
+    : active?.phase;
+  const stageIdx = active ? stages.findIndex((s) => s.key === currentPhase || (!activeIsTest && s.key === "purge" && currentPhase === "waiting_sample")) : -1;
+  const phaseDur = active && stageIdx >= 0
+    ? activeIsTest ? TEST_PHASE_DURATION[TEST_STAGES[stageIdx].key] : active.phase === "waiting_sample" || active.phase === "purge" ? NORMAL_WAIT_MAX_SEC : PHASE_DURATION[STAGES[stageIdx].key]
+    : 0;
   const elapsed = active ? Math.max(0, (now.getTime() - new Date(active.phase_started_at).getTime()) / 1000) : 0;
   const shownElapsed = Math.min(elapsed, phaseDur);
   const remaining = Math.max(0, phaseDur - elapsed);
-  const laterPhases = STAGES.slice(stageIdx + 1).reduce((a, s) => a + PHASE_DURATION[s.key], 0);
+  const laterPhases = stages.slice(stageIdx + 1).reduce((a, s) => a + (activeIsTest ? TEST_PHASE_DURATION[s.key as keyof typeof TEST_PHASE_DURATION] : PHASE_DURATION[s.key as keyof typeof PHASE_DURATION]), 0);
   const eta = new Date(now.getTime() + (remaining + laterPhases) * 1000);
   const pct = phaseDur ? (shownElapsed / phaseDur) * 100 : 0;
 
@@ -140,7 +169,10 @@ export default function Pengukuran() {
         <div className="only-d" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <AnimatePresence mode="wait" initial={false}>
             {active ? (
-              <motion.button key="cancel" {...pop} type="button" className="btn danger sm" onClick={cancel} disabled={busy}>Batalkan Pengukuran</motion.button>
+              <motion.div key="active-actions" {...pop} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {!activeIsTest && active.phase === "waiting_sample" && <button type="button" className="btn indigo sm" onClick={sampleReady} disabled={busy}>{busy ? <Spinner /> : null}Sampel Siap</button>}
+                <button type="button" className="btn danger sm" onClick={cancel} disabled={busy}>Batalkan Pengukuran</button>
+              </motion.div>
             ) : (
               <motion.button key="start" {...pop} type="button" className="btn cream sm" onClick={start} disabled={busy}>
                 {busy ? <Spinner /> : null}Mulai Pengukuran
@@ -155,6 +187,7 @@ export default function Pengukuran() {
           {view === "active" && active ? (
             <motion.section key={`active-${active.id}`} {...panel} aria-label="Tahapan pengukuran" className="card cream stage-card">
               <div style={{ flex: "1 1 300px", display: "flex", flexDirection: "column", gap: 6 }}>
+                {activeIsTest && <strong style={{ color: "#8A4B08", background: "#FFE3A8", width: "fit-content", borderRadius: 999, padding: "5px 11px", fontSize: 13 }}>MODE TES · hasil bukan pengukuran susu</strong>}
                 <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Sisa waktu tahap {stageIdx + 1} dari 3</span>
                 <Timer sec={remaining} />
                 <div className="only-m" style={{ height: 8, borderRadius: 4, background: "var(--sand)", marginTop: 6, overflow: "hidden" }}>
@@ -163,9 +196,9 @@ export default function Pengukuran() {
                 <span style={{ fontSize: 14, color: "var(--ink2)" }}>Perkiraan hasil tersedia pukul {clock(eta)} WIB</span>
               </div>
               <motion.ol className="stages" variants={list} initial="hidden" animate="show">
-                {STAGES.map((s, i) => {
+                {stages.map((s, i) => {
                   const state = i < stageIdx ? "done" : i === stageIdx ? "run" : "wait";
-                  const dur = PHASE_DURATION[s.key];
+                  const dur = activeIsTest ? TEST_PHASE_DURATION[s.key as keyof typeof TEST_PHASE_DURATION] : PHASE_DURATION[s.key as keyof typeof PHASE_DURATION];
                   return (
                     <motion.li key={s.key} variants={listItem} layout className={`stage ${state}`}
                       animate={{ scale: state === "run" ? 1 : 0.98 }} transition={SPRING}>
@@ -191,6 +224,7 @@ export default function Pengukuran() {
             </motion.section>
           ) : view === "done" && justFinished ? (
             <motion.section key={`done-${justFinished.id}`} {...panel} className="card peri" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 24 }}>
+              {testTagged(justFinished.sample_name) && <strong style={{ flexBasis: "100%", color: "#5B3500", background: "#FFE3A8", width: "fit-content", borderRadius: 999, padding: "7px 12px", fontSize: 13 }}>MODE TES · hasil ini bukan pengukuran susu</strong>}
               <motion.span className="dsp" style={{ fontSize: "clamp(72px, 9vw, 120px)", lineHeight: 0.9 }}
                 initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 180, damping: 14, delay: 0.1 }}>
                 <AnimatedNumber value={justFinished.score} />
@@ -209,13 +243,13 @@ export default function Pengukuran() {
             <motion.section key="idle" {...panel} className="card cream" style={{ flexDirection: "row", flexWrap: "wrap", gap: 28, alignItems: "center" }}>
               <div style={{ flex: "1 1 300px", display: "flex", flexDirection: "column", gap: 6 }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Durasi total</span>
-                <span className="dsp timer">{mmss(PHASE_DURATION.purge + PHASE_DURATION.sampling + PHASE_DURATION.analysis)}</span>
-                <span style={{ fontSize: 14, color: "var(--ink2)" }}>Isi detail sampel, tutup ruang sensor, lalu tekan Mulai Pengukuran.</span>
+                <span className="dsp timer">{mmss(settings.testMode ? Object.values(TEST_PHASE_DURATION).reduce((a, b) => a + b, 0) : NORMAL_WAIT_MAX_SEC + PHASE_DURATION.sampling + PHASE_DURATION.analysis)}</span>
+                <span style={{ fontSize: 14, color: "var(--ink2)" }}>{settings.testMode ? "Siklus tes berjalan tanpa sampel susu." : "Pemulihan sensor dilewati. Masukkan sampel setelah fase menunggu, lalu tekan Sampel Siap."}</span>
               </div>
               <motion.ol className="stages" variants={list} initial="hidden" animate="show">
-                {STAGES.map((s, i) => (
+                {(settings.testMode ? TEST_STAGES : STAGES).map((s, i) => (
                   <motion.li key={s.key} variants={listItem} className="stage wait">
-                    <span className="stage-tag" style={{ color: "var(--ink2)" }}>{PHASE_DURATION[s.key]} detik</span>
+                    <span className="stage-tag" style={{ color: "var(--ink2)" }}>{settings.testMode ? TEST_PHASE_DURATION[s.key as keyof typeof TEST_PHASE_DURATION] : PHASE_DURATION[s.key as keyof typeof PHASE_DURATION]} detik</span>
                     <b style={{ fontSize: 17 }}>{i + 1}. {s.title}</b>
                     <span style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink2)" }}>{s.desc}</span>
                   </motion.li>
@@ -262,8 +296,11 @@ export default function Pengukuran() {
             </select>
           </label>
           <motion.div variants={list} style={{ borderTop: "1.5px solid var(--peri-line)", paddingTop: 14, display: "flex", flexDirection: "column", gap: 8, fontSize: 14 }}>
-            <b>Prosedur standar</b>
-            {["Volume sampel 50 ml", "Ruang sensor tertutup rapat", `Suhu ruang sensor ${latest?.temperature != null ? `stabil (${num(latest.temperature, 1)} °C)` : "stabil"}`].map((t) => (
+            <b>{activeIsTest ? "Mode tes" : "Prosedur pengukuran"}</b>
+            {(activeIsTest
+              ? ["Tidak perlu memasukkan sampel susu", "Nilai tetap dibaca dari sensor fisik", "Hasil tes tidak mewakili kesegaran susu"]
+              : ["Volume sampel 50 ml", "Ruang sensor tertutup rapat", `Suhu ruang sensor ${latest?.temperature != null ? `stabil (${num(latest.temperature, 1)} °C)` : "stabil"}`]
+            ).map((t) => (
               <motion.span key={t.slice(0, 12)} variants={listItem} style={{ display: "flex", gap: 8 }}><IconCheck color="#2F3180" />{t}</motion.span>
             ))}
           </motion.div>
@@ -272,7 +309,10 @@ export default function Pengukuran() {
 
       <motion.div variants={item} className="only-m" style={{ gap: 10 }}>
         {active ? (
-          <button type="button" className="btn danger" style={{ flex: 1, minHeight: 52, borderRadius: 16 }} onClick={cancel} disabled={busy}>Batalkan</button>
+          <>
+            {!activeIsTest && active.phase === "waiting_sample" && <button type="button" className="btn indigo" style={{ flex: 1, minHeight: 52, borderRadius: 16 }} onClick={sampleReady} disabled={busy}>{busy ? <Spinner /> : null}Sampel Siap</button>}
+            <button type="button" className="btn danger" style={{ flex: 1, minHeight: 52, borderRadius: 16 }} onClick={cancel} disabled={busy}>Batalkan</button>
+          </>
         ) : (
           <button type="button" className="btn cream" style={{ flex: 1, minHeight: 52, borderRadius: 16 }} onClick={start} disabled={busy}>{busy ? <Spinner /> : null}Mulai Pengukuran</button>
         )}

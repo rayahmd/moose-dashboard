@@ -10,7 +10,7 @@ export interface Device {
   last_seen: string | null;
 }
 
-export type Phase = "purge" | "sampling" | "analysis" | "done" | "cancelled";
+export type Phase = "purge" | "recovery" | "waiting_sample" | "sampling" | "analysis" | "done" | "cancelled";
 export type Status = "layak" | "perhatian" | "tidak_layak";
 
 export interface Measurement {
@@ -46,6 +46,7 @@ export interface Reading {
 
 export type CommandType =
   | "start_measurement"
+  | "sample_ready"
   | "cancel"
   | "calibrate"
   | "restart"

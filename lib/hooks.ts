@@ -123,7 +123,7 @@ export function useMeasurementState() {
     const [done, act] = await Promise.all([
       sb.from("measurements").select("*").eq("device_id", DEVICE_ID).eq("phase", "done")
         .order("finished_at", { ascending: false, nullsFirst: false }).limit(5),
-      sb.from("measurements").select("*").eq("device_id", DEVICE_ID).in("phase", ["purge", "sampling", "analysis"])
+      sb.from("measurements").select("*").eq("device_id", DEVICE_ID).in("phase", ["purge", "recovery", "waiting_sample", "sampling", "analysis"])
         .order("started_at", { ascending: false }).limit(1),
     ]);
     const d = (done.data as Measurement[]) ?? [];

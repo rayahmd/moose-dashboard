@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { item, list, listItem, Page, SPRING } from "@/components/Motion";
 import { CowPattern } from "@/components/Cow";
 import { useToast } from "@/components/Toast";
-import { sendCommand, useDevice } from "@/lib/hooks";
+import { sendCommand, useDevice, useMeasurementState } from "@/lib/hooks";
 import { SENSORS } from "@/lib/sensors";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "@/lib/settings";
 import { dateTime, ohm, wifiQuality } from "@/lib/format";
@@ -24,6 +24,7 @@ function r0State(v: number | undefined, ref: number) {
 
 export default function Perangkat() {
   const { device, online } = useDevice();
+  const { active } = useMeasurementState();
   const toast = useToast();
   const [form, setForm] = useState<Settings>(DEFAULT_SETTINGS);
   const [lastCal, setLastCal] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export default function Perangkat() {
   }
 
   async function save() {
+    if (active) return toast.show("Selesaikan atau batalkan pengukuran sebelum mengubah mode tes.");
     const t = form.thresholds;
     if (t.perhatian >= t.layak) return toast.show('Batas "Perlu perhatian" harus lebih kecil dari batas "Layak".');
     saveSettings(form);
@@ -74,7 +76,7 @@ export default function Perangkat() {
       Notification.requestPermission();
     }
     try {
-      await sendCommand("config", { interval_ms: form.intervalMs, thresholds: form.thresholds });
+      await sendCommand("config", { interval_ms: form.intervalMs, thresholds: form.thresholds, test_mode: form.testMode });
       toast.show("Pengaturan disimpan dan dikirim ke perangkat.");
     } catch {
       toast.show("Pengaturan disimpan di peramban ini (gagal mengirim ke perangkat).");
@@ -189,6 +191,13 @@ export default function Perangkat() {
             <select className="input dark" value={form.intervalMs} onChange={(e) => setForm((f) => ({ ...f, intervalMs: +e.target.value }))}>
               {INTERVALS.map((i) => <option key={i.ms} value={i.ms}>{i.label}</option>)}
             </select>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: 14, borderRadius: 14, background: form.testMode ? "rgba(255, 227, 168, .14)" : "rgba(255,255,255,.05)", border: "1px solid var(--grid)", cursor: "pointer" }}>
+            <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <b style={{ color: form.testMode ? "#FFE3A8" : "var(--cream)" }}>Mode tes cepat</b>
+              <span style={{ color: "var(--muted)", fontSize: 13, lineHeight: 1.45 }}>Siklus sekitar 24 detik, tanpa sampel susu. Hasil ditandai MODE TES.</span>
+            </span>
+            <input aria-label="Mode tes cepat" type="checkbox" className="check" checked={form.testMode} disabled={!!active} onChange={(e) => setForm((f) => ({ ...f, testMode: e.target.checked }))} />
           </label>
         </motion.section>
 
