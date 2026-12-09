@@ -188,8 +188,14 @@ export default function Pengukuran() {
             <motion.section key={`active-${active.id}`} {...panel} aria-label="Tahapan pengukuran" className="card cream stage-card">
               <div style={{ flex: "1 1 300px", display: "flex", flexDirection: "column", gap: 6 }}>
                 {activeIsTest && <strong style={{ color: "#8A4B08", background: "#FFE3A8", width: "fit-content", borderRadius: 999, padding: "5px 11px", fontSize: 13 }}>MODE TES · hasil bukan pengukuran susu</strong>}
-                <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Sisa waktu tahap {stageIdx + 1} dari 3</span>
-                <Timer sec={remaining} />
+                <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Tahap {stageIdx + 1} dari 3</span>
+                {!activeIsTest && active.phase === "recovery" ? (
+                  <strong style={{ color: "#8A4B08", lineHeight: 1.4 }}>Perangkat masih menjalankan fase firmware lama. Unggah firmware terbaru untuk melewati pemulihan Rs/R0.</strong>
+                ) : !activeIsTest && active.phase === "purge" ? (
+                  <strong style={{ color: "var(--ink2)", lineHeight: 1.4 }}>Menunggu perangkat menerima perintah pengukuran.</strong>
+                ) : !activeIsTest && active.phase === "waiting_sample" ? (
+                  <strong style={{ color: "var(--ink2)", lineHeight: 1.4 }}>Pemulihan Rs/R0 dilewati. Masukkan sampel lalu tekan Sampel Siap.</strong>
+                ) : <Timer sec={remaining} />}
                 <div className="only-m" style={{ height: 8, borderRadius: 4, background: "var(--sand)", marginTop: 6, overflow: "hidden" }}>
                   <motion.div style={{ height: "100%", borderRadius: 4, background: "var(--indigo)" }} animate={{ width: `${pct}%` }} transition={{ duration: 0.5, ease: "linear" }} />
                 </div>
@@ -206,7 +212,13 @@ export default function Pengukuran() {
                         <motion.span key={state} className="stage-tag" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }}
                           style={{ color: state === "done" ? "var(--panel)" : state === "run" ? "var(--peri)" : "var(--ink2)" }}>
                           {state === "done" && <><motion.span initial={{ scale: 0, rotate: -30 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 400, damping: 14 }} style={{ display: "flex" }}><IconCheck /></motion.span>Selesai</>}
-                          {state === "run" && <><PulseDot />Berjalan · {Math.floor(shownElapsed)} dari {dur} detik</>}
+                          {state === "run" && !activeIsTest && i === 0 && active.phase === "waiting_sample"
+                            ? <><PulseDot />Menunggu sampel · tanpa batas Rs/R0</>
+                            : state === "run" && !activeIsTest && i === 0 && active.phase === "recovery"
+                            ? <><PulseDot />Fase firmware lama</>
+                            : state === "run" && !activeIsTest && i === 0 && active.phase === "purge"
+                            ? <><PulseDot />Menunggu perangkat</>
+                            : state === "run" && <><PulseDot />Berjalan · {Math.floor(shownElapsed)} dari {dur} detik</>}
                           {state === "wait" && "Menunggu"}
                         </motion.span>
                       </AnimatePresence>

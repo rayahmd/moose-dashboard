@@ -21,7 +21,7 @@ const char* WIFI_PASS  = "GANTI_DENGAN_PASSWORD_WIFI";
 const char* SB_URL     = "GANTI_DENGAN_URL_SUPABASE";   // tanpa garis miring di akhir
 const char* SB_KEY     = "GANTI_DENGAN_PUBLISHABLE_KEY";
 const char* DEVICE_ID  = "enose-1";
-const char* FW_VERSION = "1.2.0";
+const char* FW_VERSION = "1.3.0";
 
 #define USE_SHT31 0      // 1 jika SHT31 dipasang di J2 (alamat 0x44)
 #define USE_PH    0      // 1 jika modul pH dipasang di J4 pin 1 (ADS2 A2)
