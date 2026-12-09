@@ -134,7 +134,9 @@ export default function Riwayat() {
             const totals = sensorTotals.get(reading.measurement_id);
             if (!totals) continue;
             for (const sensor of SENSORS) {
-              const value = reading[sensor.key];
+              // CSV hanya mengekspor empat sensor yang aktif; SENSORS memakai
+              // tipe SensorKey bersama yang juga mencakup s5/s6 lama.
+              const value = reading[sensor.key as "s1" | "s2" | "s3" | "s4"];
               if (value == null || !Number.isFinite(value)) continue;
               const current = totals.get(sensor.key) ?? { sum: 0, count: 0 };
               current.sum += value;
