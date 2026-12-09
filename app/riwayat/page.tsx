@@ -8,7 +8,7 @@ import { IconSearch } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { averageFingerprint, fingerprintNote, type Fingerprint } from "@/lib/insight";
 import { SENSORS } from "@/lib/sensors";
-import { isTestMeasurement, measurementSampleName } from "@/lib/measurement";
+import { isPartialMeasurement, isTestMeasurement, measurementSampleName } from "@/lib/measurement";
 import { useSettings, type Thresholds } from "@/lib/settings";
 import { dateTime, num, STATUS_LABEL, statusFromScore } from "@/lib/format";
 import { DEVICE_ID, supabase } from "@/lib/supabase";
@@ -146,7 +146,7 @@ export default function Riwayat() {
         }
       }
 
-      const head = ["id", "waktu_selesai", "sampel", "jenis_susu", "penyimpanan", "indeks", "status", "perkiraan_layak_jam",
+      const head = ["id", "waktu_selesai", "sampel", "kelengkapan_sensor", "jenis_susu", "penyimpanan", "indeks", "status", "perkiraan_layak_jam",
         ...SENSORS.map((sensor) => `${sensor.name}_Rs_R0_rata_rata`)];
       const esc = (v: unknown) => {
         const s = v === null || v === undefined ? "" : String(v);
@@ -158,7 +158,8 @@ export default function Riwayat() {
           const value = totals?.get(sensor.key);
           return value?.count ? Number((value.sum / value.count).toFixed(3)) : null;
         });
-        return [m.id, m.finished_at, m.sample_name, m.milk_type, m.storage, m.score, statusOf(m) ? STATUS_LABEL[statusOf(m)!] : "", m.shelf_life_hours, ...sensorValues].map(esc).join(",");
+        const completeness = isPartialMeasurement(m) ? "Parsial" : m.score == null ? "Tidak tersedia" : "Lengkap";
+        return [m.id, m.finished_at, measurementSampleName(m.sample_name), completeness, m.milk_type, m.storage, m.score, statusOf(m) ? STATUS_LABEL[statusOf(m)!] : "", m.shelf_life_hours, ...sensorValues].map(esc).join(",");
       });
       const blob = new Blob(["﻿" + [head.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
       const a = document.createElement("a");
@@ -227,7 +228,7 @@ export default function Riwayat() {
                         <motion.tr variants={listItem} key={m.id} className={`click ${selected?.id === m.id ? "sel" : ""}`} onClick={() => setSelected(m)}
                           tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setSelected(m)} aria-selected={selected?.id === m.id}>
                           <td style={{ fontWeight: 700, padding: "13px 10px" }}>{dateTime(m.finished_at ?? m.started_at)}</td>
-                          <td style={{ padding: "13px 10px" }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>MODE TES</strong>}</td>
+                          <td style={{ padding: "13px 10px" }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>MODE TES</strong>}{isPartialMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>DATA PARSIAL</strong>}</td>
                           <td style={{ padding: "13px 10px" }}>{m.storage}</td>
                           <td className="dsp" style={{ fontSize: 18, padding: "13px 10px" }}>{m.score ?? "–"}</td>
                           <td style={{ fontWeight: 800, padding: "13px 10px" }} className={st ? `st-${st}` : ""}>{st ? STATUS_LABEL[st] : "–"}</td>
@@ -243,7 +244,7 @@ export default function Riwayat() {
                   return (
                     <motion.button variants={listItem} whileTap={{ scale: 0.98 }} key={m.id} type="button" className="mrow" onClick={() => { setSelected(m); setTimeout(() => document.getElementById("detail-h")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }}>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, textAlign: "left" }}>
-                        <b style={{ fontSize: 15 }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>MODE TES</small>}</b>
+                        <b style={{ fontSize: 15 }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>MODE TES</small>}{isPartialMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>DATA PARSIAL</small>}</b>
                         <span style={{ fontSize: 12, color: "var(--ink2)" }}>{dateTime(m.finished_at ?? m.started_at)} · {m.storage}</span>
                         <span style={{ fontSize: 12, fontWeight: 800 }} className={st ? `st-${st}` : ""}>{st ? STATUS_LABEL[st] : "–"}</span>
                       </div>
@@ -313,7 +314,15 @@ function Detail({ m, status, onError }: { m: Measurement; status: Status | null;
   }, [m.id]);
 
   const storeText = m.storage === "Suhu ruang" ? "suhu ruang" : m.storage ? m.storage.toLowerCase() : "–";
-  const note = useMemo(() => (fp ? fingerprintNote(fp, status) : "Data sidik aroma tidak tersedia untuk pengukuran ini."), [fp, status]);
+  const note = useMemo(() => {
+    if (!fp) return "Data sidik aroma tidak tersedia untuk pengukuran ini.";
+    if (isPartialMeasurement(m)) {
+      const valid = SENSORS.filter((sensor) => fp[sensor.key] !== null).map((sensor) => sensor.name);
+      const missing = SENSORS.filter((sensor) => fp[sensor.key] === null).map((sensor) => sensor.name);
+      return `DATA PARSIAL: indeks dihitung dari ${valid.join(", ") || "sensor yang tersedia"}. Pembacaan ${missing.join(", ") || "sensor lainnya"} tidak tersedia.`;
+    }
+    return fingerprintNote(fp, status);
+  }, [fp, status, m]);
   const reMeasure = `/pengukuran?${new URLSearchParams({ sample: m.sample_name ?? "", milk: m.milk_type ?? "", storage: m.storage ?? "" })}`;
 
   function printReport() {
@@ -325,6 +334,7 @@ function Detail({ m, status, onError }: { m: Measurement; status: Status | null;
       <style>body{font-family:system-ui,sans-serif;color:#1C2470;padding:32px;max-width:720px;margin:auto}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{padding:8px;border-bottom:1px solid #ccc;text-align:left}.score{font-size:64px;font-weight:800}</style></head><body>
       <p>MOOSE · Laporan Pengukuran ${pad(m.id)}</p>
       ${isTestMeasurement(m) ? '<p style="padding:10px;background:#FFE3A8;color:#5B3500;font-weight:800">MODE TES · bukan hasil pengukuran susu</p>' : ""}
+      ${isPartialMeasurement(m) ? '<p style="padding:10px;background:#FFE3A8;color:#5B3500;font-weight:800">DATA PARSIAL · indeks memakai sensor yang terbaca saja</p>' : ""}
       <h1>${esc(measurementSampleName(m.sample_name))}</h1>
       <p>${esc(m.milk_type ?? "–")} · ${esc(m.storage ?? "–")} · ${dateTime(m.finished_at ?? m.started_at)} WIB</p>
       <div class="score">${m.score ?? "–"}</div><p><b>${status ? STATUS_LABEL[status] : "–"}</b>${m.shelf_life_hours != null ? ` · perkiraan layak ${num(m.shelf_life_hours, 0)} jam` : ""}</p>
@@ -353,6 +363,7 @@ function Detail({ m, status, onError }: { m: Measurement; status: Status | null;
           </div>
           <span className="dsp" style={{ fontSize: 56, lineHeight: 0.9 }}><AnimatedNumber value={m.score} /></span>
         </div>
+        {isPartialMeasurement(m) && <strong style={{ color: "#5B3500", background: "#FFE3A8", borderRadius: 10, padding: "9px 12px", fontSize: 13 }}>DATA PARSIAL · skor memakai sensor yang tersedia saja</strong>}
         <motion.div variants={list} initial="hidden" animate={fp ? "show" : "hidden"} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b style={{ fontSize: 14 }}>Sidik aroma (Rs/R0)</b>
           {SENSORS.map((s) => {

@@ -21,7 +21,7 @@ const char* WIFI_PASS  = "GANTI_DENGAN_PASSWORD_WIFI";
 const char* SB_URL     = "GANTI_DENGAN_URL_SUPABASE";   // tanpa garis miring di akhir
 const char* SB_KEY     = "GANTI_DENGAN_PUBLISHABLE_KEY";
 const char* DEVICE_ID  = "enose-1";
-const char* FW_VERSION = "1.3.0";
+const char* FW_VERSION = "1.4.0";
 
 #define USE_SHT31 0      // 1 jika SHT31 dipasang di J2 (alamat 0x44)
 #define USE_PH    0      // 1 jika modul pH dipasang di J4 pin 1 (ADS2 A2)
@@ -70,9 +70,11 @@ const uint32_t TEST_WAIT_MS = 2000;
 const uint32_t TEST_SAMPLE_MS = 20000;
 const uint32_t TEST_ANALYSIS_MS = 2000;
 long measId = -1;
+String activeSampleName;
 uint32_t phaseStart = 0, lastSend = 0, lastPoll = 0, lastBeat = 0, lastWifi = 0;
 double accum[SENSOR_COUNT]; int validN[SENSOR_COUNT] = {0}; int accumN = 0;
 int pendingScore = -1;
+bool pendingPartial = false;
 float ratio[SENSOR_COUNT];
 std::vector<String> buffer;             // antrean data saat WiFi putus
 const size_t BUFFER_MAX = 120;          // 10 menit data
@@ -94,9 +96,15 @@ void bacaSemua() {
 }
 
 int hitungSkor(const float r[SENSOR_COUNT]) {
-  float bau = 0;
-  for (int i = 0; i < SENSOR_COUNT; i++) { float d = 1.0 - r[i]; if (d > 0) bau += W[i] * d; }
-  return constrain((int)round(100.0 - bau * SKALA), 0, 100);
+  float bauBerbobot = 0, bobotValid = 0;
+  for (int i = 0; i < SENSOR_COUNT; i++) {
+    if (!isfinite(r[i])) continue;
+    float d = 1.0 - r[i];
+    if (d > 0) bauBerbobot += W[i] * d;
+    bobotValid += W[i];
+  }
+  if (bobotValid <= 0) return -1;
+  return constrain((int)round(100.0 - (bauBerbobot / bobotValid) * SKALA), 0, 100);
 }
 
 const char* statusDari(int skor) {
@@ -222,6 +230,7 @@ void jalankan(const String& tipe, JsonVariant payload) {
       testMode = payload["test_mode"].as<bool>();
       prefs.begin("moose4", false); prefs.putBool("test_mode", testMode); prefs.end();
     }
+    activeSampleName = payload["sample_name"] | "Sampel";
     // Tidak menunggu sensor mencapai target Rs/R0. Mode normal langsung
     // menunggu sampel; mode tes akan melanjutkan sampling otomatis.
     phase = WAITING; phaseStart = millis();
@@ -267,6 +276,18 @@ void selesaikanPengukuran() {
     Serial.printf("[HASIL] pengukuran %ld: skor tidak tersedia (pembacaan sensor tidak valid)\n", measId);
     ubahFase("done", true, -1);
   } else {
+    if (pendingPartial) {
+      const String testPrefix = "[MODE TES] ";
+      const String partialPrefix = "[DATA PARSIAL] ";
+      bool isTest = activeSampleName.startsWith(testPrefix);
+      String cleanName = isTest ? activeSampleName.substring(testPrefix.length()) : activeSampleName;
+      if (!cleanName.startsWith(partialPrefix)) {
+        JsonDocument mark;
+        mark["sample_name"] = isTest ? testPrefix + partialPrefix + cleanName : partialPrefix + cleanName;
+        String body; serializeJson(mark, body);
+        sb("PATCH", "measurements?id=eq." + String(measId), body);
+      }
+    }
     Serial.printf("[HASIL] pengukuran %ld skor %d (%s). Keluarkan sampel dan buka tutup.\n",
                   measId, skor, statusDari(skor));
     ubahFase("done", true, skor);
@@ -293,12 +314,13 @@ void prosesFase() {
     }
     if (lama >= sampleMs) {
       float rata[SENSOR_COUNT];
-      bool valid = accumN > 0;
+      int sensorValid = 0;
       for (int i = 0; i < SENSOR_COUNT; i++) {
         rata[i] = validN[i] ? accum[i] / validN[i] : NAN;
-        if (!isfinite(rata[i])) valid = false;
+        if (isfinite(rata[i])) sensorValid++;
       }
-      pendingScore = valid ? hitungSkor(rata) : -1;
+      pendingScore = sensorValid ? hitungSkor(rata) : -1;
+      pendingPartial = pendingScore >= 0 && sensorValid < SENSOR_COUNT;
       phase = ANALYSIS; phaseStart = millis();
       ubahFase("analysis");
       if (testMode) return;

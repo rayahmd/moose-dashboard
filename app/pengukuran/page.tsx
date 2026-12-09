@@ -14,7 +14,7 @@ import { useSettings } from "@/lib/settings";
 import { clock, mmss, num, STATUS_LABEL, statusFromScore } from "@/lib/format";
 import { DEVICE_ID, supabase } from "@/lib/supabase";
 import type { Measurement } from "@/lib/types";
-import { measurementSampleName } from "@/lib/measurement";
+import { isPartialMeasurement, measurementSampleName } from "@/lib/measurement";
 
 const MILK = ["UHT", "Pasteurisasi", "Susu sapi segar"];
 const STORAGE = ["Lemari pendingin", "Suhu ruang"];
@@ -237,6 +237,7 @@ export default function Pengukuran() {
           ) : view === "done" && justFinished ? (
             <motion.section key={`done-${justFinished.id}`} {...panel} className="card peri" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 24 }}>
               {testTagged(justFinished.sample_name) && <strong style={{ flexBasis: "100%", color: "#5B3500", background: "#FFE3A8", width: "fit-content", borderRadius: 999, padding: "7px 12px", fontSize: 13 }}>MODE TES · hasil ini bukan pengukuran susu</strong>}
+              {isPartialMeasurement(justFinished) && <strong style={{ flexBasis: "100%", color: "#5B3500", background: "#FFE3A8", width: "fit-content", borderRadius: 999, padding: "7px 12px", fontSize: 13 }}>DATA PARSIAL · indeks memakai sensor yang terbaca saja</strong>}
               <motion.span className="dsp" style={{ fontSize: "clamp(72px, 9vw, 120px)", lineHeight: 0.9 }}
                 initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 180, damping: 14, delay: 0.1 }}>
                 <AnimatedNumber value={justFinished.score} />

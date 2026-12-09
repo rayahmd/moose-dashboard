@@ -4,6 +4,7 @@ import { useDevice, useMeasurementState, useNow } from "@/lib/hooks";
 import { useSettings } from "@/lib/settings";
 import { STATUS_LABEL, statusFromScore } from "@/lib/format";
 import { DEVICE_ID, supabase } from "@/lib/supabase";
+import { isPartialMeasurement, isTestMeasurement } from "@/lib/measurement";
 
 function notify(title: string, body: string) {
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
@@ -26,6 +27,7 @@ export default function Notifier() {
     if (seenId.current === undefined) { seenId.current = id; return; } // muatan awal
     if (id === seenId.current || !lastDone) return;
     seenId.current = id;
+    if (isPartialMeasurement(lastDone) || isTestMeasurement(lastDone)) return;
     const st = statusFromScore(lastDone.score, s.thresholds) ?? lastDone.status;
     if ((st === "tidak_layak" && s.notif.bad) || (st === "perhatian" && s.notif.warn)) {
       notify(`MOOSE · ${STATUS_LABEL[st]}`, `${lastDone.sample_name ?? "Sampel"}: indeks kesegaran ${lastDone.score}.`);

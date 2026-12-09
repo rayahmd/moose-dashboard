@@ -9,7 +9,7 @@ import SensorChart, { ChartLegend } from "@/components/SensorChart";
 import { downsample, useDevice, useMeasurementState, useReadings } from "@/lib/hooks";
 import { explanation, headline, trendNote } from "@/lib/insight";
 import { SENSORS } from "@/lib/sensors";
-import { isTestMeasurement, measurementSampleName } from "@/lib/measurement";
+import { isPartialMeasurement, isTestMeasurement, measurementSampleName } from "@/lib/measurement";
 import { useSettings } from "@/lib/settings";
 import { clock, dateTime, relativeDay, STATUS_LABEL, statusFromScore, storageLower } from "@/lib/format";
 import type { Status } from "@/lib/types";
@@ -104,6 +104,7 @@ export default function Ringkasan() {
     <Page>
       {/* Hero — desktop */}
       {isTestMeasurement(active) || isTestMeasurement(lastDone) ? <div role="status" style={{ padding: "10px 14px", borderRadius: 12, color: "#5B3500", background: "#FFE3A8", fontWeight: 800 }}>MODE TES · {active && isTestMeasurement(active) ? "Pengukuran berjalan" : "Hasil terakhir bukan pengukuran susu"}</div> : null}
+      {isPartialMeasurement(lastDone) && <div role="status" style={{ padding: "10px 14px", borderRadius: 12, color: "#5B3500", background: "#FFE3A8", fontWeight: 800 }}>DATA PARSIAL · Indeks hanya memakai sensor yang terbaca.</div>}
       <section className="row only-d">
         <motion.div variants={item} style={{ flex: "1 1 420px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 24, padding: "8px 0" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -257,7 +258,7 @@ export default function Ringkasan() {
                           initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0, transition: { delay: 0.25 + i * 0.05, duration: 0.4, ease: EASE } }}
                           exit={{ opacity: 0 }}>
                           <td style={{ fontWeight: 700 }}>{dateTime(m.finished_at ?? m.started_at)}</td>
-                          <td>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>MODE TES</strong>}</td>
+                          <td>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>MODE TES</strong>}{isPartialMeasurement(m) && <strong style={{ display: "block", color: "#8A4B08", fontSize: 11 }}>DATA PARSIAL</strong>}</td>
                           <td>{m.storage}</td>
                           <td className="dsp" style={{ fontSize: 18 }}>{m.score ?? "–"}</td>
                           <td style={{ fontWeight: 800 }} className={st && st !== "layak" ? `st-${st}` : ""}>{st ? STATUS_LABEL[st] : "–"}</td>
@@ -274,7 +275,7 @@ export default function Ringkasan() {
                 return (
                   <motion.div key={m.id} layout style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderTop: "1.5px solid var(--peri-line)" }}>
                     <div style={{ display: "flex", flexDirection: "column" }}>
-                      <b style={{ fontSize: 14 }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>MODE TES</small>}</b>
+                      <b style={{ fontSize: 14 }}>{measurementSampleName(m.sample_name)}{isTestMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>MODE TES</small>}{isPartialMeasurement(m) && <small style={{ display: "block", color: "#8A4B08" }}>DATA PARSIAL</small>}</b>
                       <span style={{ fontSize: 12, fontWeight: st === "layak" ? 400 : 700 }} className={st && st !== "layak" ? `st-${st}` : ""}>
                         {relativeDay(m.finished_at ?? m.started_at)} · {st ? STATUS_LABEL[st] : "–"}
                       </span>
