@@ -114,12 +114,52 @@ export default function Riwayat() {
         all.push(...((data as Measurement[]) ?? []));
         if (!data || data.length < 1000) break;
       }
-      const head = ["id", "waktu_selesai", "sampel", "jenis_susu", "penyimpanan", "indeks", "status", "perkiraan_layak_jam"];
+
+      // Rata-rata hanya dari readings yang ditautkan ke masing-masing pengukuran.
+      const sensorTotals = new Map<number, Map<(typeof SENSORS)[number]["key"], { sum: number; count: number }>>();
+      for (const m of all) sensorTotals.set(m.id, new Map());
+      const sb = supabase();
+      for (let start = 0; start < all.length; start += 100) {
+        const ids = all.slice(start, start + 100).map((m) => m.id);
+        for (let offset = 0; ; offset += 1000) {
+          const { data, error } = await sb.from("readings")
+            .select("measurement_id,s1,s2,s3,s4")
+            .in("measurement_id", ids)
+            .order("created_at", { ascending: true })
+            .range(offset, offset + 999);
+          if (error) throw error;
+          const readings = (data ?? []) as Array<Pick<Reading, "measurement_id" | "s1" | "s2" | "s3" | "s4">>;
+          for (const reading of readings) {
+            if (reading.measurement_id == null) continue;
+            const totals = sensorTotals.get(reading.measurement_id);
+            if (!totals) continue;
+            for (const sensor of SENSORS) {
+              const value = reading[sensor.key];
+              if (value == null || !Number.isFinite(value)) continue;
+              const current = totals.get(sensor.key) ?? { sum: 0, count: 0 };
+              current.sum += value;
+              current.count++;
+              totals.set(sensor.key, current);
+            }
+          }
+          if (readings.length < 1000) break;
+        }
+      }
+
+      const head = ["id", "waktu_selesai", "sampel", "jenis_susu", "penyimpanan", "indeks", "status", "perkiraan_layak_jam",
+        ...SENSORS.map((sensor) => `${sensor.name}_Rs_R0_rata_rata`)];
       const esc = (v: unknown) => {
         const s = v === null || v === undefined ? "" : String(v);
         return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
-      const lines = all.map((m) => [m.id, m.finished_at, m.sample_name, m.milk_type, m.storage, m.score, statusOf(m) ? STATUS_LABEL[statusOf(m)!] : "", m.shelf_life_hours].map(esc).join(","));
+      const lines = all.map((m) => {
+        const totals = sensorTotals.get(m.id);
+        const sensorValues = SENSORS.map((sensor) => {
+          const value = totals?.get(sensor.key);
+          return value?.count ? Number((value.sum / value.count).toFixed(3)) : null;
+        });
+        return [m.id, m.finished_at, m.sample_name, m.milk_type, m.storage, m.score, statusOf(m) ? STATUS_LABEL[statusOf(m)!] : "", m.shelf_life_hours, ...sensorValues].map(esc).join(",");
+      });
       const blob = new Blob(["﻿" + [head.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
